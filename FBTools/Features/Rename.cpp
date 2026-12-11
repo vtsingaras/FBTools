@@ -6,6 +6,7 @@
 #include <bytes.hpp>
 #include <kernwin.hpp>
 #include <name.hpp>
+#include <typeinf.hpp>
 
 #include "../Core/Analysis.h"
 #include "../Core/Util.h"
@@ -59,27 +60,39 @@ namespace fbt
 					return;
 
 				flags64_t Flags = get_flags( ea );
+				qstring Current = get_name( ea );
+				if ( Current == name.c_str( ) )
+				{
+					m_Stats.m_Unchanged++;
+					return;
+				}
+
 				if ( !m_Overwrite && has_user_name( Flags ) )
 				{
-					qstring Current = get_name( ea );
-					if ( Current != name.c_str( ) )
-						m_Stats.m_KeptExisting++;
+					m_Stats.m_KeptExisting++;
 					return;
 				}
 
 				if ( SetNameUnique( ea, name ) )
 					m_Stats.m_Renamed++;
 				else
+				{
+					if ( m_Stats.m_Failed < 16 )
+						msg( "[FBTools] could not name %a as %s\n", ea, name.c_str( ) );
 					m_Stats.m_Failed++;
+				}
 			}
 		};
 
-		// MSVC-style names (the form used by the BC2 and BF PC debug symbols),
-		// readable fallbacks for nested/template names.
+		// Names follow the database's compiler so that IDA demangles them:
+		// MSVC-style (the form of the BC2/BF PC debug symbols) on MSVC
+		// databases, Itanium ABI elsewhere (PS3 SNC/GCC). Template names
+		// fall back to readable identifiers.
 		struct NameScheme
 		{
 			std::string m_Ns;
 			bool m_Fb15;
+			bool m_Msvc;
 
 			std::string Owner( const FbType& type ) const
 			{
@@ -92,13 +105,20 @@ namespace fbt
 
 			bool Mangleable( const FbType& type ) const
 			{
-				return IsPlainIdentifier( type.m_Name );
+				return m_Msvc ? IsPlainIdentifier( type.m_Name ) : !ItaniumName( { m_Ns, type.m_Name } ).empty( );
+			}
+
+			std::string Itanium( const FbType& type, const char* member, const char* suffix = "" ) const
+			{
+				return ItaniumName( { m_Ns, Owner( type ), member }, "_ZN", suffix );
 			}
 
 			std::string Data( const FbType& type ) const
 			{
 				if ( !Mangleable( type ) )
 					return "TypeInfoData_" + SanitizeIdentifier( type.m_Name );
+				if ( !m_Msvc )
+					return Itanium( type, m_Fb15 ? "c_typeinfodata" : "c_TypeInfoData" );
 
 				const std::string Head = ( m_Fb15 ? "?c_typeinfodata@" : "?c_TypeInfoData@" ) + Owner( type ) + "@" + m_Ns + "@@";
 				switch ( type.m_Kind )
@@ -118,6 +138,8 @@ namespace fbt
 			{
 				if ( !Mangleable( type ) )
 					return "TypeInfo_" + SanitizeIdentifier( type.m_Name );
+				if ( !m_Msvc )
+					return Itanium( type, "c_TypeInfo" );
 
 				const std::string Head = "?c_TypeInfo@" + Owner( type ) + "@" + m_Ns + "@@";
 				switch ( type.m_Kind )
@@ -136,6 +158,8 @@ namespace fbt
 			{
 				if ( !Mangleable( type ) )
 					return "FieldInfoData_" + SanitizeIdentifier( type.m_Name );
+				if ( !m_Msvc )
+					return Itanium( type, "c_fieldinfodata" );
 				return "?c_fieldinfodata@" + Owner( type ) + "@" + m_Ns + "@@1QBUFieldInfoData@FieldInfo@2@B";
 			}
 
@@ -143,6 +167,8 @@ namespace fbt
 			{
 				if ( !Mangleable( type ) )
 					return "createInstance_" + SanitizeIdentifier( type.m_Name );
+				if ( !m_Msvc )
+					return ItaniumName( { m_Ns, type.m_Name, "createInstance" }, "_ZN", "v" );
 				return "?createInstance@" + type.m_Name + "@" + m_Ns + "@@SAPAV12@XZ";
 			}
 
@@ -150,6 +176,8 @@ namespace fbt
 			{
 				if ( !IsPlainIdentifier( module ) )
 					return "ModuleInfo_" + SanitizeIdentifier( module );
+				if ( !m_Msvc )
+					return ItaniumName( { module + "_Module", "c_ModuleInfo" } );
 				return "?c_ModuleInfo@" + module + "_Module@@2VModuleInfo@" + m_Ns + "@@A";
 			}
 		};
@@ -158,7 +186,7 @@ namespace fbt
 	RenameStats RenameTypeInfo( const TypeDb& db, bool overwrite )
 	{
 		const Reader& R = db.GetReader( );
-		NameScheme Scheme{ db.GetLayout( ).m_Namespace, db.GetLayout( ).m_Version == FbVersion::Fb1_5 };
+		NameScheme Scheme{ db.GetLayout( ).m_Namespace, db.GetLayout( ).m_Version == FbVersion::Fb1_5, inf_get_cc_id( ) == COMP_MS };
 		Namer N{ overwrite, {} };
 		std::unordered_set<ea_t> Modules;
 
@@ -198,7 +226,8 @@ namespace fbt
 			}
 		}
 
-		msg( "[FBTools] Rename: %zu named, %zu existing names kept, %zu failed\n", N.m_Stats.m_Renamed, N.m_Stats.m_KeptExisting, N.m_Stats.m_Failed );
+		msg( "[FBTools] Rename: %zu named, %zu already had the same name, %zu existing names kept, %zu failed\n",
+			 N.m_Stats.m_Renamed, N.m_Stats.m_Unchanged, N.m_Stats.m_KeptExisting, N.m_Stats.m_Failed );
 		return N.m_Stats;
 	}
 }

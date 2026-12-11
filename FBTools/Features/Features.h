@@ -14,6 +14,7 @@ namespace fbt
 	struct RenameStats
 	{
 		size_t m_Renamed = 0;
+		size_t m_Unchanged = 0;     // already had exactly this name
 		size_t m_KeptExisting = 0;
 		size_t m_Failed = 0;
 	};

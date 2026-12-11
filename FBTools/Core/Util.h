@@ -106,4 +106,29 @@ namespace fbt
 		size_t e = s.find_last_not_of( " \t\r\n" );
 		return s.substr( b, e - b + 1 );
 	}
+
+	// Itanium C++ ABI nested name ("_ZN4dice4Vec310c_TypeInfoE") for a list
+	// of scopes; components may themselves contain "::". Returns an empty
+	// string if any component is not a plain identifier (e.g. templates).
+	// 'suffix' is appended after the closing E (e.g. "v" for "(void)").
+	inline std::string ItaniumName( const std::vector<std::string>& scopes, const char* prefix = "_ZN", const char* suffix = "" )
+	{
+		std::string Out = prefix;
+		for ( const auto& Scope : scopes )
+		{
+			size_t Start = 0;
+			while ( Start <= Scope.size( ) )
+			{
+				size_t End = Scope.find( "::", Start );
+				std::string Part = Scope.substr( Start, End == std::string::npos ? std::string::npos : End - Start );
+				if ( !IsPlainIdentifier( Part ) )
+					return {};
+				Out += std::to_string( Part.size( ) ) + Part;
+				if ( End == std::string::npos )
+					break;
+				Start = End + 2;
+			}
+		}
+		return Out + "E" + suffix;
+	}
 }

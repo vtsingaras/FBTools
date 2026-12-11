@@ -13,6 +13,7 @@
 #include <lines.hpp>
 #include <name.hpp>
 #include <segment.hpp>
+#include <typeinf.hpp>
 #include <ua.hpp>
 #include <xref.hpp>
 
@@ -106,14 +107,29 @@ namespace fbt
 			{ 9, "GeneratedClone", "EBEPAVNetworkableMessage@2@XZ" },
 		};
 
-		std::string MethodName( const SlotName& slot, const std::string& type, const std::string& ns, int ptrSize )
+		std::string MethodName( const SlotName& slot, const std::string& type, const std::string& ns, int ptrSize, bool msvc )
 		{
-			if ( slot.m_Slot == 1 && ptrSize == 4 && IsPlainIdentifier( type ) )
-				return "??_G" + type + "@" + ns + "@@UAEPAXI@Z";
-			if ( slot.m_Mangled32 && ptrSize == 4 && IsPlainIdentifier( type ) )
-				return std::string( "?" ) + slot.m_Method + "@" + type + "@" + ns + "@@" + slot.m_Mangled32;
-			// 64-bit / unusual names: readable form.
 			std::string Method = slot.m_Slot == 1 ? "destructor" : slot.m_Method;
+			if ( msvc )
+			{
+				if ( slot.m_Slot == 1 && ptrSize == 4 && IsPlainIdentifier( type ) )
+					return "??_G" + type + "@" + ns + "@@UAEPAXI@Z";
+				if ( slot.m_Mangled32 && ptrSize == 4 && IsPlainIdentifier( type ) )
+					return std::string( "?" ) + slot.m_Method + "@" + type + "@" + ns + "@@" + slot.m_Mangled32;
+			}
+			else
+			{
+				// Itanium: deleting destructor "D0Ev"; other methods as nested
+				// names without a parameter list (signature unknown).
+				std::string Scope = ItaniumName( { ns, type } );
+				if ( !Scope.empty( ) )
+				{
+					if ( slot.m_Slot == 1 )
+						return Scope.substr( 0, Scope.size( ) - 1 ) + "D0Ev";
+					return ItaniumName( { ns, type, Method } );
+				}
+			}
+			// 64-bit MSVC / template names: readable form.
 			return ns + "::" + SanitizeIdentifier( type ) + "::" + Method;
 		}
 
@@ -158,6 +174,7 @@ namespace fbt
 		const Reader& R = db.GetReader( );
 		const auto& L = db.GetLayout( );
 		const std::string Ns = L.m_Namespace;
+		const bool Msvc = inf_get_cc_id( ) == COMP_MS;
 
 		if ( L.m_ValueDefault < 0 )
 		{
@@ -220,7 +237,10 @@ namespace fbt
 		{
 			const std::string& Name = V.m_Type->m_Name;
 			if ( HasDummyName( V.m_Vtable ) )
-				SetNameUnique( V.m_Vtable, IsPlainIdentifier( Name ) ? "??_7" + Name + "@" + Ns + "@@6B@" : "vtbl_" + SanitizeIdentifier( Name ) );
+			{
+				std::string VtName = Msvc ? ( IsPlainIdentifier( Name ) ? "??_7" + Name + "@" + Ns + "@@6B@" : "" ) : ItaniumName( { Ns, Name }, "_ZTVN" );
+				SetNameUnique( V.m_Vtable, VtName.empty( ) ? "vtbl_" + SanitizeIdentifier( Name ) : VtName );
+			}
 			Stats.m_Vtables++;
 
 			auto NameSlot = [&]( const SlotName& Slot )
@@ -236,7 +256,7 @@ namespace fbt
 					return;
 				}
 				if ( HasDummyName( Fn ) )
-					SetNameUnique( Fn, MethodName( Slot, Name, Ns, L.m_PtrSize ) );
+					SetNameUnique( Fn, MethodName( Slot, Name, Ns, L.m_PtrSize, Msvc ) );
 			};
 
 			for ( const auto& Slot : kCommonSlots )
@@ -265,8 +285,13 @@ namespace fbt
 					SetNameUnique( Start, "dynamic_initializer_for_default_" + SanitizeIdentifier( Name ) );
 				else if ( HasSize && V.m_Type->m_Size > 8 )
 					SetNameUnique( Start, Ns + "::create" + SanitizeIdentifier( Name ) );
-				else if ( L.m_PtrSize == 4 && IsPlainIdentifier( Name ) )
+				else if ( Msvc && L.m_PtrSize == 4 && IsPlainIdentifier( Name ) )
 					SetNameUnique( Start, "??0" + Name + "@" + Ns + "@@QAE@XZ" );
+				else if ( !Msvc && !ItaniumName( { Ns, Name } ).empty( ) )
+				{
+					std::string Base = ItaniumName( { Ns, Name } );
+					SetNameUnique( Start, Base.substr( 0, Base.size( ) - 1 ) + "C1Ev" );
+				}
 				else
 					SetNameUnique( Start, Ns + "::" + SanitizeIdentifier( Name ) + "::" + SanitizeIdentifier( Name ) );
 				Stats.m_Constructors++;

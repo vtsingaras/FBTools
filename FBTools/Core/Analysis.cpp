@@ -241,6 +241,18 @@ namespace fbt
 		if ( Current == name.c_str( ) )
 			return true;
 
+		// Names can only be placed on item heads. A record inside an
+		// auto-created data array (common in .bss) needs that array undefined;
+		// code is never touched.
+		flags64_t Flags = get_flags( ea );
+		if ( is_tail( Flags ) )
+		{
+			ea_t Head = get_item_head( ea );
+			if ( Head == BADADDR || is_code( get_flags( Head ) ) || has_user_name( get_flags( Head ) ) )
+				return false;
+			del_items( Head, DELIT_SIMPLE, static_cast< asize_t >( ea - Head + 1 ) );
+		}
+
 		if ( set_name( ea, name.c_str( ), SN_NOWARN | SN_NOCHECK ) )
 			return true;
 
