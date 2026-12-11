@@ -3,6 +3,19 @@
 ##
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
+# FBTools: CMake build trees and anything derived from game binaries.
+/build/
+/out/
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.fbt
+/dumps/
+
 # User-specific files
 *.rsuser
 *.suo
